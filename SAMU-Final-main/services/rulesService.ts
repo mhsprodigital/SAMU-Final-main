@@ -1,0 +1,120 @@
+import { Employee, ShiftAssignment, ShiftDefinition } from '../types';
+import { getShiftDefinitions } from './storageService';
+
+/**
+ * Módulo de Regras de Negócio - Portaria 321/2023 & Súmula 02/2023
+ */
+export const RulesService = {
+    
+    // Calculates total hours for a set of assignments
+    calculateAllocatedHours(employeeId: string, assignments: ShiftAssignment[]): number {
+        const SHIFT_DEFINITIONS = getShiftDefinitions();
+        return assignments
+            .filter(a => a.employeeId === employeeId && a.shiftCode !== 'BLK') // Ignore Block Code for hours
+            .reduce((sum, a) => {
+                const def = SHIFT_DEFINITIONS[a.shiftCode];
+                const isAf = a.isAfastamento === true || 
+                             (def && def.category === 'Afastamento') || 
+                             a.shiftCode.startsWith('LM') || 
+                             a.shiftCode.startsWith('FE') || 
+                             a.shiftCode.startsWith('AF') || 
+                             a.shiftCode.startsWith('LP') || 
+                             a.shiftCode.startsWith('FR') || 
+                             a.shiftCode.startsWith('CE');
+                if (isAf) return sum;
+                return sum + (Number(a.duration) || 0);
+            }, 0);
+    },
+
+    // Retorna o Domingo (Início) e Sábado (Fim) da semana de uma data
+    getWeekRange(date: Date): { start: Date, end: Date } {
+        const start = new Date(date);
+        start.setHours(0, 0, 0, 0);
+        const day = start.getDay(); // 0 = Domingo
+        start.setDate(start.getDate() - day); // Volta para o domingo
+
+        const end = new Date(start);
+        end.setDate(end.getDate() + 6); // Avança para o sábado
+        end.setHours(23, 59, 59, 999);
+        
+        return { start, end };
+    },
+
+    // Calcula horas de um intervalo específico (para semanas quebradas entre meses)
+    calculateRangeHours(employeeId: string, assignments: ShiftAssignment[], start: Date, end: Date): number {
+        const startTime = start.getTime();
+        const endTime = end.getTime();
+
+        const SHIFT_DEFINITIONS = getShiftDefinitions();
+        return assignments
+            .filter(a => {
+                if (a.employeeId !== employeeId || a.shiftCode === 'BLK') return false;
+                
+                // Parse assignment date string (YYYY-MM-DD) to Date object
+                // We add T00:00:00 to ensure it parses as local time correctly
+                const assignmentDate = new Date(a.date + 'T00:00:00').getTime();
+                
+                return assignmentDate >= startTime && assignmentDate <= endTime;
+            })
+            .reduce((sum, a) => {
+                const def = SHIFT_DEFINITIONS[a.shiftCode];
+                const isAf = a.isAfastamento === true || 
+                             (def && def.category === 'Afastamento') || 
+                             a.shiftCode.startsWith('LM') || 
+                             a.shiftCode.startsWith('FE') || 
+                             a.shiftCode.startsWith('AF') || 
+                             a.shiftCode.startsWith('LP') || 
+                             a.shiftCode.startsWith('FR') || 
+                             a.shiftCode.startsWith('CE');
+                             
+                if (isAf) return sum;
+                return sum + (Number(a.duration) || 0);
+            }, 0);
+    },
+
+    /**
+     * Validador de Alocação (Súmula 02/2023)
+     */
+    checkViability(employee: Employee, date: Date, shiftCode: string, existingAssignments: ShiftAssignment[]): boolean {
+        const formatDateLocal = (date: Date) => {
+            const y = date.getFullYear();
+            const m = String(date.getMonth() + 1).padStart(2, '0');
+            const d = String(date.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        };
+
+        // Validação básica mantida para usos futuros ou manuais
+        const prefs = employee.preferences || { reducaoCarga: 0, periodoPreferencial: 'INDIFERENTE', prefersWeekends: false, tipoAtuacao: 'TOTAL' };
+        
+        // 1. Checa Bloqueios Manuais (BLK) existentes no dia
+        const dateStr = formatDateLocal(date);
+        const isBlocked = existingAssignments.some(a => a.employeeId === employee.id && a.date === dateStr && a.isManualLock);
+        if (isBlocked) return false;
+
+        return true;
+    },
+
+    createAssignment(employeeId: string, date: string, shiftDef: ShiftDefinition, isManualLock: boolean = false): ShiftAssignment {
+        return {
+            id: crypto.randomUUID(),
+            employeeId,
+            date,
+            shiftCode: shiftDef.code,
+            duration: shiftDef.hours,
+            isManualLock
+        };
+    },
+
+    getShiftColor(category: string): string {
+        switch (category) {
+            case 'Manhã': return 'bg-yellow-100 text-yellow-800 border-yellow-300';
+            case 'Tarde': return 'bg-blue-100 text-blue-800 border-blue-300';
+            case 'Noite': return 'bg-indigo-100 text-indigo-800 border-indigo-300';
+            case 'Madrugada': return 'bg-purple-100 text-purple-800 border-purple-300';
+            case 'Afastamento': return 'bg-gray-200 text-gray-600 border-gray-400';
+            case 'Bloqueio': return 'bg-red-100 text-red-500 font-bold border-red-200';
+            case 'Legenda Especial': return 'bg-pink-100 text-pink-800 border-pink-300';
+            default: return 'bg-gray-100 text-gray-800';
+        }
+    }
+};
